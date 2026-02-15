@@ -1,0 +1,785 @@
+-- FTAP (Fling Things and People) 올인원 스크립트 (최종판)
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+-- =============================================
+-- [ Infinite Yield 로드 (명령어만) ]
+-- =============================================
+pcall(function()
+    -- Infinite Yield 로드
+    loadstring(game:HttpGet('https://cdn.jsdelivr.net/gh/EdgeIY/infiniteyield@master/source'))()
+    
+    -- IY UI 자동 숨김
+    task.wait(1)
+    if _G and _G.ToggleUI then
+        _G.ToggleUI = false  -- IY UI 숨기기
+    end
+    
+    print("✅ Infinite Yield 로드 완료 (UI 숨김)")
+end)
+
+-- =============================================
+-- [ Rayfield UI를 항상 최상단으로 유지 ]
+-- =============================================
+local function bringRayfieldToFront()
+    task.spawn(function()
+        while task.wait(0.5) do
+            -- CoreGui에서 Rayfield UI 찾기
+            for _, gui in ipairs(game:GetService("CoreGui"):GetChildren()) do
+                if gui:IsA("ScreenGui") and gui.Name:find("Rayfield") then
+                    gui.DisplayOrder = 999999  -- 최상단으로 설정
+                    
+                    -- 자식들도 최상단으로
+                    for _, child in ipairs(gui:GetDescendants()) do
+                        if child:IsA("Frame") or child:IsA("ScrollingFrame") or child:IsA("TextButton") then
+                            child.ZIndex = 999999
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+-- =============================================
+-- [ IY UI가 나타나면 자동으로 숨기기 ]
+-- =============================================
+local function hideIYUI()
+    task.spawn(function()
+        while task.wait(1) do
+            -- IY UI 찾아서 숨기기
+            for _, gui in ipairs(game:GetService("CoreGui"):GetChildren()) do
+                if gui:IsA("ScreenGui") and (gui.Name:find("Infinite") or gui.Name:find("Yield") or gui.Name:find("IY")) then
+                    gui.Enabled = false
+                end
+            end
+        end
+    end)
+end
+
+-- 실행
+bringRayfieldToFront()
+hideIYUI()
+
+-- 서비스 로드
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+-- 로컬 플레이어
+local plr = Players.LocalPlayer
+local rs = ReplicatedStorage
+local inv = Workspace:FindFirstChild(plr.Name.."SpawnedInToys") or Workspace:FindFirstChild("SpawnedInToys")
+
+-- =============================================
+-- [ 리모트 이벤트 찾기 ]
+-- =============================================
+local GrabEvents = rs:FindFirstChild("GrabEvents")
+local CharacterEvents = rs:FindFirstChild("CharacterEvents")
+local PlayerEvents = rs:FindFirstChild("PlayerEvents")
+local MenuToys = rs:FindFirstChild("MenuToys")
+
+local SetNetworkOwner = GrabEvents and (GrabEvents:FindFirstChild("SetNetworkOwner") or GrabEvents:FindFirstChild("SetOwner"))
+local DestroyGrabLine = GrabEvents and (GrabEvents:FindFirstChild("DestroyGrabLine") or GrabEvents:FindFirstChild("DestroyLine"))
+local Struggle = CharacterEvents and (CharacterEvents:FindFirstChild("Struggle") or CharacterEvents:FindFirstChild("StruggleRemote"))
+local RagdollRemote = CharacterEvents and (CharacterEvents:FindFirstChild("RagdollRemote") or CharacterEvents:FindFirstChild("Ragdoll"))
+local SpawnToyRemote = MenuToys and (MenuToys:FindFirstChild("SpawnToyRemoteFunction") or MenuToys:FindFirstChild("SpawnToy"))
+local DestroyToy = MenuToys and (MenuToys:FindFirstChild("DestroyToy") or MenuToys:FindFirstChild("DestroyToyRemote"))
+local StickyPartEvent = PlayerEvents and (PlayerEvents:FindFirstChild("StickyPartEvent") or PlayerEvents:FindFirstChild("StickyPart"))
+
+-- =============================================
+-- [ PCLD 보이게 하는 함수 ]
+-- =============================================
+local pcldViewEnabled = false
+local pcldBoxes = {}
+
+local function togglePcldView(enable)
+    if enable then
+        for _, box in pairs(pcldBoxes) do
+            pcall(function() box:Destroy() end)
+        end
+        pcldBoxes = {}
+        
+        for _, obj in ipairs(Workspace:GetChildren()) do
+            if obj.Name == "PlayerCharacterLocationDetector" and obj:IsA("BasePart") then
+                local box = Instance.new("SelectionBox")
+                box.Adornee = obj
+                box.LineThickness = 0.05
+                box.Color3 = Color3.fromRGB(255, 0, 0)
+                box.SurfaceColor3 = Color3.fromRGB(255, 255, 255)
+                box.SurfaceTransparency = 0.5
+                box.Visible = true
+                box.Parent = obj
+                pcldBoxes[obj] = box
+            end
+        end
+        
+        workspace.DescendantAdded:Connect(function(obj)
+            if pcldViewEnabled and obj.Name == "PlayerCharacterLocationDetector" and obj:IsA("BasePart") then
+                task.wait(0.1)
+                local box = Instance.new("SelectionBox")
+                box.Adornee = obj
+                box.LineThickness = 0.05
+                box.Color3 = Color3.fromRGB(255, 0, 0)
+                box.SurfaceColor3 = Color3.fromRGB(255, 255, 255)
+                box.SurfaceTransparency = 0.5
+                box.Visible = true
+                box.Parent = obj
+                pcldBoxes[obj] = box
+            end
+        end)
+    else
+        for _, box in pairs(pcldBoxes) do
+            pcall(function() box:Destroy() end)
+        end
+        pcldBoxes = {}
+    end
+end
+
+-- =============================================
+-- [ 플레이어 목록 관련 함수 ]
+-- =============================================
+local function getPlayerList()
+    local list = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= plr then
+            table.insert(list, string.format("%s (@%s)", player.DisplayName, player.Name))
+        end
+    end
+    table.sort(list)
+    return list
+end
+
+local function getUserNameFromDisplay(displayStr)
+    local userName = displayStr:match("@([^)]+)")
+    return userName
+end
+
+-- =============================================
+-- [ 공통 변수 ]
+-- =============================================
+local targetList = {}           -- 선택된 플레이어 목록 (표시이름 형식)
+local playersInLoop1V = {}      -- 블롭 대상 리스트
+local currentBlobS = nil
+local blobmanInstanceS = nil
+local sitJumpT = false
+local AutoGucciT = false
+local ragdollLoopD = false
+local isAntiGrabEnabled = false
+local antiGrabConn = nil
+
+-- =============================================
+-- [ 블롭 관련 함수 ]
+-- =============================================
+local function UpdateCurrentBlobman()
+    local char = plr.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    for _, blobs in Workspace:GetDescendants() do
+        if blobs.Name ~= "CreatureBlobman" then continue end
+        local seat = blobs:FindFirstChild("VehicleSeat")
+        if not seat then continue end
+        local weld = seat:FindFirstChild("SeatWeld")
+        if not weld then continue end
+        if weld.Part1 == hrp then
+            currentBlobS = blobs
+            break
+        end
+    end
+end
+
+local function spawnBlobmanF()
+    local char = plr.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local blob = inv and inv:FindFirstChild("CreatureBlobman")
+    if blob then
+        blobmanInstanceS = blob
+        return
+    end
+
+    if SpawnToyRemote then
+        task.spawn(function()
+            pcall(function()
+                SpawnToyRemote:InvokeServer("CreatureBlobman", hrp.CFrame, Vector3.new(0, 0, 0))
+            end)
+        end)
+
+        local tries = 0
+        repeat
+            task.wait(0.2)
+            blobmanInstanceS = inv and inv:FindFirstChild("CreatureBlobman")
+            tries = tries + 1
+        until blobmanInstanceS or tries > 25
+    end
+end
+
+local function BlobGrab(blob, target, side)
+    if not blob or not target then return end
+    local detector = blob:FindFirstChild(side.."Detector")
+    if not detector then return end
+    local weld = detector:FindFirstChild(side.."Weld")
+    if not weld then return end
+    
+    local script = blob:FindFirstChild("BlobmanSeatAndOwnerScript")
+    if script and script:FindFirstChild("CreatureGrab") then
+        pcall(function()
+            script.CreatureGrab:FireServer(detector, target, weld)
+        end)
+    end
+end
+
+local function BlobRelease(blob, target, side)
+    if not blob or not target then return end
+    local detector = blob:FindFirstChild(side.."Detector")
+    if not detector then return end
+    local weld = detector:FindFirstChild(side.."Weld")
+    if not weld then return end
+    
+    local script = blob:FindFirstChild("BlobmanSeatAndOwnerScript")
+    if script and script:FindFirstChild("CreatureRelease") then
+        pcall(function()
+            script.CreatureRelease:FireServer(weld, target)
+        end)
+    end
+end
+
+local function BlobDrop(blob, target, side)
+    if not blob or not target then return end
+    local detector = blob:FindFirstChild(side.."Detector")
+    if not detector then return end
+    local weld = detector:FindFirstChild(side.."Weld")
+    if not weld then return end
+    
+    local script = blob:FindFirstChild("BlobmanSeatAndOwnerScript")
+    if script and script:FindFirstChild("CreatureDrop") then
+        pcall(function()
+            script.CreatureDrop:FireServer(weld, target)
+        end)
+    end
+end
+
+local function BlobSit()
+    local char = plr.Character
+    if not char then return end
+    
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return end
+    
+    if humanoid.SeatPart ~= nil then return end
+    
+    local myBlob = inv and inv:FindFirstChild("CreatureBlobman")
+    if myBlob then
+        local seat = myBlob:FindFirstChildOfClass("VehicleSeat")
+        if seat and seat.Occupant == nil then
+            seat:Sit(humanoid)
+            return
+        end
+    end
+    
+    for _, other in ipairs(Players:GetPlayers()) do
+        if other ~= plr then
+            local invs = Workspace:FindFirstChild(other.Name.."SpawnedInToys")
+            if invs then
+                local blob = invs:FindFirstChild("CreatureBlobman")
+                if blob then
+                    local seat = blob:FindFirstChildOfClass("VehicleSeat")
+                    if seat and seat.Occupant == nil then
+                        seat:Sit(humanoid)
+                        return
+                    end
+                end
+            end
+        end
+    end
+    
+    if SpawnToyRemote then
+        task.spawn(function()
+            SpawnToyRemote:InvokeServer("CreatureBlobman", CFrame.new(0, 9999, 0), Vector3.new(0, 0, 0))
+        end)
+        
+        task.delay(0.5, function()
+            local newBlob = inv and inv:FindFirstChild("CreatureBlobman")
+            if newBlob then
+                local seat = newBlob:FindFirstChildOfClass("VehicleSeat")
+                if seat then
+                    seat:Sit(humanoid)
+                end
+            end
+        end)
+    end
+end
+
+-- =============================================
+-- [ Auto-Gucci 함수 (y=9999) ]
+-- =============================================
+local function ragdollLoopF()
+    if ragdollLoopD then return end
+    ragdollLoopD = true
+
+    while sitJumpT do
+        local char = plr.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if char and hrp and RagdollRemote then
+            RagdollRemote:FireServer(hrp, 0)
+        end
+        task.wait()
+    end
+    ragdollLoopD = false
+end
+
+local function sitJumpF()
+    local char = plr.Character
+    local hum = char and char:FindFirstChild("Humanoid")
+    if not char or not hum then return end
+    local seat = blobmanInstanceS and blobmanInstanceS:FindFirstChildWhichIsA("VehicleSeat")
+    if seat and seat.Occupant ~= hum then
+        seat:Sit(hum)
+        AutoGucciT = false
+        sitJumpT = false
+    end
+end
+
+local function AutoGucciF()
+    while AutoGucciT do
+        local success = pcall(function()
+            spawnBlobmanF()
+
+            local char = plr.Character
+            if not char then
+                task.wait(0.1)
+                return 
+            end
+
+            local hrp = char:WaitForChild("HumanoidRootPart")
+            local hum = char:WaitForChild("Humanoid")
+            local rag = hum:WaitForChild("Ragdolled")
+            local held = plr:WaitForChild("IsHeld")
+
+            if not hrp then return end
+            local OCF = hrp.CFrame
+
+            if not sitJumpT then
+                task.spawn(sitJumpF)
+                sitJumpT = true
+            end
+
+            task.spawn(ragdollLoopF)
+            task.wait(0.3)
+            hrp.CFrame = OCF
+
+            local successCheck = true
+            sitJumpT = false
+            if RagdollRemote then RagdollRemote:FireServer(hrp, 0.001) end
+
+            while successCheck and AutoGucciT do
+                if hum.Health <= 0 then
+                    if blobmanInstanceS and DestroyToy then
+                        DestroyToy:FireServer(blobmanInstanceS)
+                    end
+                    successCheck = false
+                    break
+                end
+
+                local seat = blobmanInstanceS and blobmanInstanceS:FindFirstChildWhichIsA("VehicleSeat")
+                if seat and seat.Occupant ~= nil then
+                    if DestroyToy then DestroyToy:FireServer(blobmanInstanceS) end
+                    successCheck = false
+                    break
+                end
+
+                if rag.Value == true or held.Value == true then
+                    while (rag.Value == true or held.Value == true) and AutoGucciT do
+                        if Struggle then Struggle:FireServer() end
+                        task.wait()
+                    end
+                    successCheck = false
+                    break
+                end
+
+                local blobHRP = blobmanInstanceS and blobmanInstanceS:FindFirstChild("HumanoidRootPart")
+                if blobHRP then
+                    pcall(function() SetNetworkOwner:FireServer(blobHRP, hrp) end)
+                    blobHRP.CFrame = CFrame.new(0, 9999, 0)
+                end
+
+                task.wait()
+            end
+
+            if not successCheck then
+                local blobHRP = blobmanInstanceS and blobmanInstanceS:FindFirstChild("HumanoidRootPart")
+                Rayfield:Notify({Title = "Gucci", Content = "재시도 대기 중...", Duration = 1})
+                if hum then
+                    if Struggle then Struggle:FireServer(plr) end
+                    hum.Sit = true
+                    task.wait(0.1)
+                    hum.Sit = false
+                    if blobHRP and blobHRP.Position.Y > 9000 and DestroyToy then 
+                        DestroyToy:FireServer(blobmanInstanceS) 
+                    end
+                end
+                sitJumpT = false
+                task.wait(1)
+            end
+        end)
+        task.wait()
+    end
+end
+
+-- =============================================
+-- [ Anti-Grab 함수 ]
+-- =============================================
+local function AntiGrabF(enable)
+    if antiGrabConn then
+        antiGrabConn:Disconnect()
+        antiGrabConn = nil
+    end
+
+    if not enable then return end
+
+    antiGrabConn = RunService.Heartbeat:Connect(function()
+        local char = plr.Character
+        if not char then return end
+        local isHeld = plr:FindFirstChild("IsHeld")
+        if not isHeld then return end
+        if isHeld.Value == true and Struggle then
+            pcall(function() Struggle:FireServer() end)
+        end
+    end)
+end
+
+-- =============================================
+-- [ 수동 킬 함수 ]
+-- =============================================
+local function manualKill(mode)
+    local char = plr.Character
+    if not char then 
+        Rayfield:Notify({Title = "오류", Content = "캐릭터 없음", Duration = 2})
+        return 
+    end
+    
+    local count = 0
+    for _, displayName in ipairs(targetList) do
+        local userName = getUserNameFromDisplay(displayName)
+        if userName then
+            local target = Players:FindFirstChild(userName)
+            if target and target.Character then
+                local torso = target.Character:FindFirstChild("Torso") or target.Character:FindFirstChild("HumanoidRootPart")
+                if torso then
+                    pcall(function() SetNetworkOwner:FireServer(torso, torso.CFrame) end)
+                    
+                    if mode == "kill" then
+                        local FallenY = Workspace.FallenPartsDestroyHeight
+                        local targetY = (FallenY <= -50000 and -49999) or (FallenY <= -100 and -99) or -100
+                        pcall(function() torso.CFrame = CFrame.new(99999, targetY, 99999) end)
+                    else
+                        pcall(function() torso.CFrame = CFrame.new(99999, 99999, 99999) end)
+                    end
+                    count = count + 1
+                end
+            end
+        end
+        task.wait(0.1)
+    end
+    
+    Rayfield:Notify({Title = mode == "kill" and "Kill" or "Kick", Content = count .. "명 처리", Duration = 2})
+end
+
+-- =============================================
+-- [ 즉시 해제 함수 ]
+-- =============================================
+local function ManualRelease()
+    local char = plr.Character
+    if not char then 
+        Rayfield:Notify({Title = "오류", Content = "캐릭터 없음", Duration = 2})
+        return 
+    end
+    
+    if DestroyGrabLine then
+        local grabParts = Workspace:FindFirstChild("GrabParts")
+        if grabParts then
+            for _, part in ipairs(grabParts:GetChildren()) do
+                if part.Name == "GrabPart" then
+                    local weld = part:FindFirstChildOfClass("WeldConstraint")
+                    if weld and weld.Part1 and weld.Part1:IsDescendantOf(char) then
+                        pcall(function() DestroyGrabLine:FireServer(weld.Part1) end)
+                    end
+                end
+            end
+        end
+    end
+    
+    if SetNetworkOwner then
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if hrp then pcall(function() SetNetworkOwner:FireServer(hrp) end) end
+    end
+    
+    if Struggle then pcall(function() Struggle:FireServer() end) end
+    
+    Rayfield:Notify({Title = "해제 완료", Duration = 2})
+end
+
+-- =============================================
+-- [ Rayfield UI 설정 ]
+-- =============================================
+local Window = Rayfield:CreateWindow({
+    Name = "FTAP 올인원",
+    LoadingTitle = "블롭 + PCLD + 킬 목록",
+    ConfigurationSaving = { Enabled = false }
+})
+
+-- 탭 생성
+local MainTab = Window:CreateTab("메인", 4483362458)
+local BlobTab = Window:CreateTab("블롭", 4483362458)
+local GrabTab = Window:CreateTab("그랩", 4483362458)
+local TargetTab = Window:CreateTab("킬 플레이어 정하기", 4483362458)
+local SettingsTab = Window:CreateTab("설정", 4483362458)
+
+-- =============================================
+-- [ 메인 탭 ]
+-- =============================================
+MainTab:CreateSection("🛡️ 기본 방어")
+
+local AntiGrabToggle = MainTab:CreateToggle({
+    Name = "Anti-Grab",
+    CurrentValue = false,
+    Callback = function(Value)
+        isAntiGrabEnabled = Value
+        AntiGrabF(Value)
+    end
+})
+
+MainTab:CreateButton({
+    Name = "🔓 즉시 해제",
+    Callback = ManualRelease
+})
+
+local PcldViewToggle = MainTab:CreateToggle({
+    Name = "👁️ PCLD 보이게",
+    CurrentValue = false,
+    Callback = function(Value)
+        pcldViewEnabled = Value
+        togglePcldView(Value)
+    end
+})
+
+MainTab:CreateSection("📊 상태")
+
+local StatusLabel = MainTab:CreateLabel("상태: 확인 중...", 4483362458)
+
+spawn(function()
+    while task.wait(0.5) do
+        local char = plr.Character
+        local isHeld = plr:FindFirstChild("IsHeld")
+        local head = char and char:FindFirstChild("Head")
+        local por = head and head:FindFirstChild("PartOwner")
+        
+        if isHeld and isHeld.Value then
+            StatusLabel:Set("상태: 🟡 잡힘")
+        elseif por and por.Value ~= "" then
+            StatusLabel:Set("상태: 🟠 오너쉽 있음 (" .. por.Value .. ")")
+        else
+            StatusLabel:Set("상태: 🟢 안전")
+        end
+    end
+end)
+
+-- =============================================
+-- [ 블롭 탭 ]
+-- =============================================
+BlobTab:CreateSection("🦠 블롭 컨트롤")
+
+BlobTab:CreateButton({
+    Name = "🪑 블롭 앉기",
+    Callback = function()
+        BlobSit()
+        Rayfield:Notify({Title = "블롭", Content = "앉기 시도", Duration = 2})
+    end
+})
+
+BlobTab:CreateButton({
+    Name = "🔄 블롭 생성",
+    Callback = function()
+        spawnBlobmanF()
+    end
+})
+
+BlobTab:CreateButton({
+    Name = "🗑️ 블롭 제거",
+    Callback = function()
+        if blobmanInstanceS and DestroyToy then
+            DestroyToy:FireServer(blobmanInstanceS)
+            blobmanInstanceS = nil
+        end
+    end
+})
+
+BlobTab:CreateSection("✨ 구찌 설정")
+
+local AutoGucciToggle = BlobTab:CreateToggle({
+    Name = "Auto-Gucci (y=9999)",
+    CurrentValue = false,
+    Callback = function(Value)
+        AutoGucciT = Value
+        if AutoGucciT then
+            task.spawn(AutoGucciF)
+            Rayfield:Notify({Title = "Gucci", Content = "활성화 (y=9999)", Duration = 2})
+        else
+            if plr.Character and plr.Character:FindFirstChild("Humanoid") then
+                plr.Character.Humanoid.Sit = true
+                task.wait(0.1)
+                plr.Character.Humanoid.Sit = false
+            end
+            sitJumpT = false
+            if blobmanInstanceS and DestroyToy then
+                DestroyToy:FireServer(blobmanInstanceS)
+                blobmanInstanceS = nil
+            end
+        end
+    end
+})
+
+-- =============================================
+-- [ 그랩 탭 ]
+-- =============================================
+GrabTab:CreateSection("🔄 그랩 설정")
+
+GrabTab:CreateToggle({
+    Name = "Kick Grab",
+    CurrentValue = false,
+    Callback = function() end
+})
+
+-- =============================================
+-- [ 킬 플레이어 정하기 탭 ]
+-- =============================================
+TargetTab:CreateSection("🎯 킬 플레이어 정하기")
+
+-- 초기 플레이어 목록
+local playerOptions = getPlayerList()
+
+-- 드롭다운 생성
+local TargetDropdown = TargetTab:CreateDropdown({
+    Name = "플레이어 목록",
+    Options = playerOptions,
+    CurrentOption = {playerOptions[1] or "선택하세요"},
+    MultipleOptions = true,
+    Callback = function(Options)
+        targetList = Options
+        print("선택됨:", unpack(Options))
+    end
+})
+
+-- 1초마다 목록 업데이트
+spawn(function()
+    while task.wait(1) do
+        if TargetDropdown then
+            local newList = getPlayerList()
+            TargetDropdown:Refresh(newList, true)
+        end
+    end
+end)
+
+TargetTab:CreateSection("⚔️ 실행")
+
+TargetTab:CreateButton({
+    Name = "💀 Kill (보이드)",
+    Callback = function()
+        manualKill("kill")
+    end
+})
+
+TargetTab:CreateButton({
+    Name = "👢 Kick (멀리)",
+    Callback = function()
+        manualKill("kick")
+    end
+})
+
+TargetTab:CreateSection("📋 선택된 플레이어")
+
+local SelectedLabel = TargetTab:CreateLabel("선택된 플레이어: 없음", 4483362458)
+
+spawn(function()
+    while task.wait(0.5) do
+        if #targetList > 0 then
+            local names = ""
+            for i, name in ipairs(targetList) do
+                if i > 3 then
+                    names = names .. "..."
+                    break
+                end
+                names = names .. name .. " "
+            end
+            SelectedLabel:Set("선택됨: " .. names)
+        else
+            SelectedLabel:Set("선택된 플레이어: 없음")
+        end
+    end
+end)
+
+-- =============================================
+-- [ 설정 탭 ]
+-- =============================================
+SettingsTab:CreateSection("⌨️ 단축키")
+
+SettingsTab:CreateKeybind({
+    Name = "PCLD 토글",
+    CurrentKeybind = "F7",
+    HoldToInteract = false,
+    Callback = function()
+        pcldViewEnabled = not pcldViewEnabled
+        togglePcldView(pcldViewEnabled)
+        PcldViewToggle:Set(pcldViewEnabled)
+    end
+})
+
+SettingsTab:CreateKeybind({
+    Name = "Kill 실행",
+    CurrentKeybind = "F5",
+    HoldToInteract = false,
+    Callback = function()
+        manualKill("kill")
+    end
+})
+
+SettingsTab:CreateKeybind({
+    Name = "Kick 실행",
+    CurrentKeybind = "F6",
+    HoldToInteract = false,
+    Callback = function()
+        manualKill("kick")
+    end
+})
+
+SettingsTab:CreateKeybind({
+    Name = "IY UI 토글",
+    CurrentKeybind = "F10",
+    HoldToInteract = false,
+    Callback = function()
+        if _G and _G.ToggleUI then
+            _G.ToggleUI = not _G.ToggleUI
+        end
+    end
+})
+
+-- =============================================
+-- [ 자동 실행 ]
+-- =============================================
+task.wait(1)
+isAntiGrabEnabled = true
+AntiGrabF(true)
+AntiGrabToggle:Set(true)
+
+-- Rayfield UI 다시 최상단으로
+bringRayfieldToFront()
+
+-- 시작 알림
+Rayfield:Notify({
+    Title = "🚀 로드 완료",
+    Content = "Rayfield UI가 최상단에 고정됨 | F10: IY UI",
+    Duration = 5
+})
